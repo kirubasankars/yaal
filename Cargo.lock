@@ -163,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "yaal"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -171,7 +171,7 @@ dependencies = [
 
 [[package]]
 name = "yaal-cli"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "serde_json",
  "yaal",
@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "yaal-ffi"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "serde_json",
  "yaal",
@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "yaal-wasm"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "serde_json",
  "wasm-bindgen",

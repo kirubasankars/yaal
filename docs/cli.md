@@ -2,19 +2,19 @@
 
 `yaal` compiles a SQL string into dialect SQL and ordered bind values. Each [GitHub release](https://github.com/kirubasankars/yaal/releases) has a download for Linux x86_64, macOS Apple silicon, and Windows x64.
 
-The tag is `v` plus the version in `crates/yaal-cli/Cargo.toml`. For version `1.1.0` the tag is `v1.1.0`, and the release contains:
+The tag is `v` plus the version in `crates/yaal-cli/Cargo.toml`. For version `1.1.1` the tag is `v1.1.1`, and the release contains:
 
-- `yaal-1.1.0-linux-x64.tar.gz`, a statically linked `yaal`
-- `yaal-1.1.0-macos-arm64.tar.gz`, `yaal` for Apple silicon
-- `yaal-1.1.0-windows-x64.zip`, `yaal.exe`
-- `yaal-1.1.0-SHA256SUMS.txt`, the sha256 of those three archives
+- `yaal-1.1.1-linux-x64.tar.gz`, a statically linked `yaal`
+- `yaal-1.1.1-macos-arm64.tar.gz`, `yaal` for Apple silicon
+- `yaal-1.1.1-windows-x64.zip`, `yaal.exe`
+- `yaal-1.1.1-SHA256SUMS.txt`, the sha256 of those three archives
 
-Each archive also contains `LICENSE` and `README.txt`. Replace `1.1.0` below with the version you are installing.
+Each archive also contains `LICENSE` and `README.txt`. Replace `1.1.1` below with the version you are installing.
 
 ## Linux
 
 ```bash
-version=1.1.0
+version=1.1.1
 curl -fsSL -o "yaal-${version}-linux-x64.tar.gz" \
   "https://github.com/kirubasankars/yaal/releases/download/v${version}/yaal-${version}-linux-x64.tar.gz"
 curl -fsSL -o "yaal-${version}-SHA256SUMS.txt" \
@@ -26,12 +26,12 @@ sudo install -m 755 yaal-cli/yaal /usr/local/bin/yaal
 yaal --version
 ```
 
-The Linux binary is static, so it does not need a system libc. `yaal --version` prints `yaal 1.1.0`.
+The Linux binary is static, so it does not need a system libc. `yaal --version` prints `yaal 1.1.1`.
 
 ## macOS
 
 ```bash
-version=1.1.0
+version=1.1.1
 curl -fsSL -o "yaal-${version}-macos-arm64.tar.gz" \
   "https://github.com/kirubasankars/yaal/releases/download/v${version}/yaal-${version}-macos-arm64.tar.gz"
 curl -fsSL -o "yaal-${version}-SHA256SUMS.txt" \
@@ -50,7 +50,7 @@ A browser download can be blocked the first time it runs. `xattr -d com.apple.qu
 In PowerShell:
 
 ```powershell
-$version = "1.1.0"
+$version = "1.1.1"
 Invoke-WebRequest -Uri "https://github.com/kirubasankars/yaal/releases/download/v$version/yaal-$version-windows-x64.zip" -OutFile "yaal-$version-windows-x64.zip"
 Invoke-WebRequest -Uri "https://github.com/kirubasankars/yaal/releases/download/v$version/yaal-$version-SHA256SUMS.txt" -OutFile "yaal-$version-SHA256SUMS.txt"
 Get-FileHash "yaal-$version-windows-x64.zip" -Algorithm SHA256
