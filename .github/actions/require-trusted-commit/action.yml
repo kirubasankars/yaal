@@ -1,0 +1,94 @@
+name: Require a trusted commit
+description: Fail unless the commit is on the default branch and came from a release tag or a dispatch of that branch.
+
+inputs:
+  sha:
+    description: Full commit SHA
+    required: true
+  event_name:
+    description: release or workflow_dispatch
+    required: true
+  ref_name:
+    description: Tag or branch name
+    required: true
+  head_repository:
+    description: Repository that owns the commit
+    required: true
+
+outputs:
+  tag:
+    description: Release tag when the event is a release
+    value: ${{ steps.check.outputs.tag }}
+  event_name:
+    description: Event name that was accepted
+    value: ${{ steps.check.outputs.event_name }}
+
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        COMMIT: ${{ inputs.sha }}
+        EVENT_NAME: ${{ inputs.event_name }}
+        REF_NAME: ${{ inputs.ref_name }}
+        HEAD_REPOSITORY: ${{ inputs.head_repository }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        set -euo pipefail
+
+        if [ "$HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+          echo "::error::Refusing to run: commit is not from this repository"
+          exit 1
+        fi
+        if [[ ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::Refusing to run: commit SHA is not a full SHA"
+          exit 1
+        fi
+        if [[ ! "$DEFAULT_BRANCH" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]]; then
+          echo "::error::Refusing to run: unexpected default branch name"
+          exit 1
+        fi
+
+        case "$EVENT_NAME" in
+          release)
+            if [[ ! "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Refusing to run: release tag must look like v1.2.3"
+              exit 1
+            fi
+            ;;
+          workflow_dispatch)
+            if [ "$REF_NAME" != "$DEFAULT_BRANCH" ]; then
+              echo "::error::Refusing to run: workflow_dispatch is only allowed on the default branch"
+              exit 1
+            fi
+            ;;
+          *)
+            echo "::error::Refusing to run: this event cannot receive credentials"
+            exit 1
+            ;;
+        esac
+
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT
+        git -C "$tmp" init --quiet
+        git -C "$tmp" -c credential.helper= remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+        git -C "$tmp" -c credential.helper= fetch --no-tags --quiet origin \
+          "+refs/heads/${DEFAULT_BRANCH}:refs/heads/${DEFAULT_BRANCH}"
+        tip=$(git -C "$tmp" rev-parse "refs/heads/${DEFAULT_BRANCH}")
+        if ! git -C "$tmp" merge-base --is-ancestor "$COMMIT" "$tip" 2>/dev/null; then
+          echo "::error::Refusing to run: commit is not on ${DEFAULT_BRANCH}"
+          exit 1
+        fi
+
+        if [ "$EVENT_NAME" = "release" ]; then
+          git -C "$tmp" -c credential.helper= fetch --quiet origin \
+            "+refs/tags/${REF_NAME}:refs/tags/${REF_NAME}"
+          tagged=$(git -C "$tmp" rev-parse "refs/tags/${REF_NAME}^{}")
+          if [ "$tagged" != "$COMMIT" ]; then
+            echo "::error::Refusing to run: release tag does not point at this commit"
+            exit 1
+          fi
+          echo "tag=${REF_NAME}" >> "$GITHUB_OUTPUT"
+        fi
+        echo "event_name=${EVENT_NAME}" >> "$GITHUB_OUTPUT"

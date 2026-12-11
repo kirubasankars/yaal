@@ -5,91 +5,46 @@
 name: Go
 
 on:
-  release:
-    types: [published]
+  workflow_run:
+    workflows: ["Go build"]
+    types: [completed]
+
+permissions: {}
 
 jobs:
-  native:
-    name: Native (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Extract version from tag
-        id: version
-        shell: bash
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Validate version matches project
-        shell: bash
-        run: |
-          PROJECT_VERSION=$(tr -d '[:space:]' < bindings/go/version.txt)
-          if [ "$PROJECT_VERSION" != "${{ steps.version.outputs.VERSION }}" ]; then
-            echo "::error::Tag version (${{ steps.version.outputs.VERSION }}) does not match project version ($PROJECT_VERSION)"
-            exit 1
-          fi
-
-      - name: Build portable Linux library
-        if: runner.os == 'Linux'
-        run: |
-          docker run --rm -v "$PWD":/io -w /io quay.io/pypa/manylinux_2_28_x86_64 bash -lc '
-            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
-            . "$HOME/.cargo/env"
-            cargo build -p yaal-ffi --release
-          '
-
-      - name: Build library
-        if: runner.os != 'Linux'
-        run: cargo build -p yaal-ffi --release
-
-      - name: Unit tests
-        shell: bash
-        run: |
-          case "${{ runner.os }}" in
-            Windows) export YAAL_LIB="$PWD/target/release/yaal_ffi.dll" ;;
-            macOS) export YAAL_LIB="$PWD/target/release/libyaal_ffi.dylib" ;;
-            *) export YAAL_LIB="$PWD/target/release/libyaal_ffi.so" ;;
-          esac
-          (cd bindings/go && go test .)
-
-      - name: Stage runtime
-        shell: bash
-        run: python bindings/go/stage.py
-
-      - name: Test the staged library
-        shell: bash
-        run: python bindings/go/pack.py --no-stage
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-${{ matrix.os }}
-          path: bindings/go/native/
-          if-no-files-found: error
-
-  publish:
-    needs: native
+  guard:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      tag: ${{ steps.trust.outputs.tag }}
+      event_name: ${{ steps.trust.outputs.event_name }}
+    steps:
+      - name: Refuse an untrusted commit
+        id: trust
+        uses: kirubasankars/yaal/.github/actions/require-trusted-commit@main
+        with:
+          sha: ${{ github.event.workflow_run.head_sha }}
+          event_name: ${{ github.event.workflow_run.event }}
+          ref_name: ${{ github.event.workflow_run.head_branch }}
+          head_repository: ${{ github.event.workflow_run.head_repository.full_name }}
 
+  publish:
+    needs: guard
+    if: needs.guard.result == 'success'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      actions: read
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
           fetch-depth: 0
 
       - uses: actions/setup-go@v5
@@ -100,20 +55,24 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Extract version from tag
-        id: version
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
       - name: Validate version matches project
+        id: version
+        env:
+          TAG: ${{ needs.guard.outputs.tag }}
         run: |
+          set -euo pipefail
+          version="${TAG#v}"
           PROJECT_VERSION=$(tr -d '[:space:]' < bindings/go/version.txt)
-          if [ "$PROJECT_VERSION" != "${{ steps.version.outputs.VERSION }}" ]; then
-            echo "::error::Tag version (${{ steps.version.outputs.VERSION }}) does not match project version ($PROJECT_VERSION)"
+          if [ "$PROJECT_VERSION" != "$version" ]; then
+            echo "::error::Tag version (${version}) does not match project version ($PROJECT_VERSION)"
             exit 1
           fi
+          echo "VERSION=$version" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v4
         with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
           path: bindings/go/native
           pattern: native-*
           merge-multiple: true
@@ -123,10 +82,12 @@ jobs:
 
       - name: Publish the module tag
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
+          set -euo pipefail
           tag="bindings/go/v${VERSION}"
-          if git ls-remote --tags origin "refs/tags/${tag}" | grep -q .; then
+          if git -c credential.helper= ls-remote --tags origin "refs/tags/${tag}" | grep -q .; then
             echo "tag ${tag} already exists"
             exit 0
           fi
@@ -138,4 +99,5 @@ jobs:
             bindings/go/native/win-x64/yaal_ffi.dll
           git commit -m "Publish the Go module ${VERSION} with the native compilers."
           git tag "${tag}"
-          git push origin "refs/tags/${tag}"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
+          git -c "http.extraheader=AUTHORIZATION: basic ${auth}" push origin "refs/tags/${tag}"

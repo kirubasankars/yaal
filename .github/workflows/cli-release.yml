@@ -1,0 +1,110 @@
+# Copyright 2018 Kiruba Sankar Swaminathan. All rights reserved.
+# Use of this source code is governed by a MIT style
+# license that can be found in the LICENSE file.
+
+name: CLI release
+
+on:
+  workflow_run:
+    workflows: ["CLI"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  guard:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.trust.outputs.tag }}
+      event_name: ${{ steps.trust.outputs.event_name }}
+    steps:
+      - name: Refuse an untrusted commit
+        id: trust
+        uses: kirubasankars/yaal/.github/actions/require-trusted-commit@main
+        with:
+          sha: ${{ github.event.workflow_run.head_sha }}
+          event_name: ${{ github.event.workflow_run.event }}
+          ref_name: ${{ github.event.workflow_run.head_branch }}
+          head_repository: ${{ github.event.workflow_run.head_repository.full_name }}
+
+  upload:
+    needs: guard
+    if: needs.guard.result == 'success'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          pattern: cli-*
+          merge-multiple: true
+          path: dist
+
+      - name: Check the tag points at this commit
+        id: tag
+        env:
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+          EVENT_NAME: ${{ needs.guard.outputs.event_name }}
+          RELEASE_TAG: ${{ needs.guard.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tag=$(tr -d '[:space:]' < dist/tag.txt)
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::CLI tag is missing or malformed"
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "release" ] && [ "$tag" != "$RELEASE_TAG" ]; then
+            echo "::error::Build tag does not match the release tag"
+            exit 1
+          fi
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          git -C "$tmp" init --quiet
+          git -C "$tmp" -c credential.helper= remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -C "$tmp" -c credential.helper= fetch --quiet origin "refs/tags/${tag}:refs/tags/${tag}"
+          tagged=$(git -C "$tmp" rev-parse "refs/tags/${tag}^{}")
+          if [ "$tagged" != "$COMMIT" ]; then
+            echo "::error::Tag does not point at the commit that built these archives"
+            exit 1
+          fi
+          echo "TAG=$tag" >> "$GITHUB_OUTPUT"
+          echo "VERSION=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Checksums
+        env:
+          VERSION: ${{ steps.tag.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          cd dist
+          test -f "yaal-${VERSION}-linux-x64.tar.gz"
+          test -f "yaal-${VERSION}-macos-arm64.tar.gz"
+          test -f "yaal-${VERSION}-windows-x64.zip"
+          sha256sum \
+            "yaal-${VERSION}-linux-x64.tar.gz" \
+            "yaal-${VERSION}-macos-arm64.tar.gz" \
+            "yaal-${VERSION}-windows-x64.zip" \
+            | sort -k2 > "yaal-${VERSION}-SHA256SUMS.txt"
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.TAG }}
+          VERSION: ${{ steps.tag.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" \
+            "dist/yaal-${VERSION}-linux-x64.tar.gz" \
+            "dist/yaal-${VERSION}-macos-arm64.tar.gz" \
+            "dist/yaal-${VERSION}-windows-x64.zip" \
+            "dist/yaal-${VERSION}-SHA256SUMS.txt" \
+            --clobber

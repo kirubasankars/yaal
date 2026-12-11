@@ -1,0 +1,38 @@
+# Copyright 2018 Kiruba Sankar Swaminathan. All rights reserved.
+# Use of this source code is governed by a MIT style
+# license that can be found in the LICENSE file.
+
+name: crates.io build
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse an untrusted commit
+        uses: kirubasankars/yaal/.github/actions/require-trusted-commit@main
+        with:
+          sha: ${{ github.sha }}
+          event_name: ${{ github.event_name }}
+          ref_name: ${{ github.ref_name }}
+          head_repository: ${{ github.repository }}
+
+  test:
+    needs: guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Test
+        run: cargo test -p yaal --locked
